@@ -46,6 +46,8 @@
         if (!data?.length === 0 || error)
             return;
 
+        data.sort((a, b) => a.r_acc_qty - b.r_acc_qty);
+
         return data;
     }
     async function getVersionsData() {
@@ -115,6 +117,9 @@
             window.alert("No data was returned from the supabase specifically with accounts qty.");
             return;
         }
+
+
+        console.log(result_json);
 
         const table = document.getElementById('table_of_accounts');
         table.innerHTML = ``;
