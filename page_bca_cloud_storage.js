@@ -53,6 +53,7 @@
                 },
                 body: JSON.stringify({
                     token: isLinkTerminalPassed.api,
+                    hash: checkpoint,
                     key: param,
                     ext: ext,
                     root: root || "dump"
