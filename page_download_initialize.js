@@ -47,7 +47,6 @@
     message.innerText = "Creating checkpoint...";
     let key = new Date().getTime();
     let sand = await encryptData(param, key);
-    console.log(key);
     await FirebaseModule.patch(
         `https://battlecatsarchive-eb89a-default-rtdb.firebaseio.com/checkpoint.json`,
         JSON.stringify({
