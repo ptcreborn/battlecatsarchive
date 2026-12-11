@@ -1,108 +1,160 @@
 (() => {
-    const links = window.mods_yt_links || null;
-    if(!links)
-        return;
-    const titles = new Array(links.length).fill("Loading title...");
-    let index = 0;
-    let player;
+const links = window.mods_yt_links || null;
+if (!links) return;
 
-    const titleEl = document.getElementById("ytTitle");
+let index = 0;
+let player;
 
-    function extractVideoId(url) {
-        try {
-            const u = new URL(url);
-            if (u.hostname === "youtu.be") return u.pathname.slice(1).split("/")[0];
-            if (u.searchParams.get("v")) return u.searchParams.get("v");
-            const parts = u.pathname.split("/").filter(Boolean);
-            const idx = parts.findIndex((p) => p === "embed" || p === "shorts" || p === "live");
-            return idx !== -1 && parts[idx + 1] ? parts[idx + 1] : null;
-        } catch {
-            return null;
+const titleEl = document.getElementById("ytTitle");
+
+function extractVideoId(rawUrl) {
+    if (typeof rawUrl !== "string") return null;
+    const trimmed = rawUrl.trim();
+    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+
+    try {
+        const u = new URL(normalized);
+        if (u.hostname === "youtu.be" || u.hostname === "www.youtu.be") {
+            return u.pathname.split("/").filter(Boolean)[0] || null;
         }
-    }
-
-    const items = links
-        .map((url) => ({ url, id: extractVideoId(url) }))
-        .filter((item) => Boolean(item.id));
-
-    function updateTitle() {
-        if (!items.length) return;
-        titleEl.textContent = `${index + 1} / ${items.length} - ${titles[index]}`;
-    }
-
-    async function fetchTitles() {
-        await Promise.all(
-            items.map(async (item, i) => {
-                try {
-                    const endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(item.url)}&format=json`;
-                    const res = await fetch(endpoint);
-                    if (!res.ok) throw new Error("oEmbed failed");
-                    const data = await res.json();
-                    if (data.title) {
-                        titles[i] = data.title;
-                        if (i === index) updateTitle();
-                    }
-                } catch {
-                    titles[i] = item.id;
-                    if (i === index) updateTitle();
-                }
-            })
+        if (u.searchParams.get("v")) {
+            return u.searchParams.get("v");
+        }
+        const parts = u.pathname.split("/").filter(Boolean);
+        const idx = parts.findIndex((p) =>
+            p === "embed" || p === "shorts" || p === "live" || p === "v"
         );
+        return idx !== -1 && parts[idx + 1] ? parts[idx + 1] : null;
+    } catch {
+        return null;
     }
+}
 
-    function nextVideo() {
-        index = (index + 1) % items.length;
-        updateTitle();
-        if (player && player.loadVideoById) {
-            player.loadVideoById(items[index].id);
+const items = links
+    .map((url) => {
+        const id = extractVideoId(url);
+        return id ? { url, id, watchUrl: `https://www.youtube.com/watch?v=${id}` } : null;
+    })
+    .filter(Boolean);
+
+const titles = items.map((item) => `Video (${item.id})`);
+
+function updateTitle() {
+    if (!items.length || !titleEl) return;
+    titleEl.textContent = `${index + 1} / ${items.length} - ${titles[index]}`;
+}
+
+function syncTitleFromPlayer(targetIndex = index) {
+    if (!player || typeof player.getVideoData !== "function" || !items[targetIndex]) return;
+    try {
+        const data = player.getVideoData();
+        if (data && typeof data.title === "string" && data.title.trim()) {
+            titles[targetIndex] = data.title.trim();
+            if (targetIndex === index) {
+                updateTitle();
+            }
         }
+    } catch {
+        // Ignore if player data is not ready yet
     }
+}
 
-    function prevVideo() {
-        index = (index - 1 + items.length) % items.length;
-        updateTitle();
-        if (player && player.loadVideoById) {
-            player.loadVideoById(items[index].id);
-        }
+async function fetchJsonTitle(endpoint) {
+    const res = await fetch(endpoint);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!data || typeof data.title !== "string" || !data.title.trim()) {
+        throw new Error("Empty title");
     }
+    return data.title.trim();
+}
 
-    document.getElementById("ytNext").addEventListener("click", nextVideo);
-    document.getElementById("ytPrev").addEventListener("click", prevVideo);
+async function resolveSingleTitle(item) {
+    const encodedUrl = encodeURIComponent(item.watchUrl);
+    const oembedUrl = `https://www.youtube.com/oembed?url=${encodedUrl}&format=json`;
+    const noembedUrl = `https://noembed.com/embed?url=${encodedUrl}`;
 
-    fetchTitles();
+    try {
+        return await fetchJsonTitle(oembedUrl);
+    } catch {
+        return await fetchJsonTitle(noembedUrl);
+    }
+}
 
-    const prevReady = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = function () {
-        if (typeof prevReady === "function") prevReady();
-        if (!items.length) return;
-        updateTitle();
-        player = new YT.Player("ytPlayer", {
-            videoId: items[0].id,
-            playerVars: {
-                autoplay: 1,
-                mute: 1,
-                rel: 0,
-                playsinline: 1
+async function fetchTitles() {
+    await Promise.all(
+        items.map(async (item, i) => {
+            try {
+                titles[i] = await resolveSingleTitle(item);
+            } catch {
+                titles[i] = `Video (${item.id})`;
+            }
+            if (i === index) {
+                updateTitle();
+            }
+        })
+    );
+}
+
+function nextVideo() {
+    if (!items.length) return;
+    index = (index + 1) % items.length;
+    updateTitle();
+    if (player && typeof player.loadVideoById === "function") {
+        player.loadVideoById(items[index].id);
+    }
+}
+
+function prevVideo() {
+    if (!items.length) return;
+    index = (index - 1 + items.length) % items.length;
+    updateTitle();
+    if (player && typeof player.loadVideoById === "function") {
+        player.loadVideoById(items[index].id);
+    }
+}
+
+document.getElementById("ytNext")?.addEventListener("click", nextVideo);
+document.getElementById("ytPrev")?.addEventListener("click", prevVideo);
+
+fetchTitles();
+
+const prevReady = window.onYouTubeIframeAPIReady;
+window.onYouTubeIframeAPIReady = function () {
+    if (typeof prevReady === "function") prevReady();
+    if (!items.length) return;
+    updateTitle();
+    player = new YT.Player("ytPlayer", {
+        videoId: items[0].id,
+        playerVars: {
+            autoplay: 1,
+            mute: 1,
+            rel: 0,
+            playsinline: 1
+        },
+        events: {
+            onReady: (e) => {
+                e.target.mute();
+                e.target.playVideo();
+                syncTitleFromPlayer(index);
             },
-            events: {
-                onReady: (e) => {
-                    e.target.mute();
-                    e.target.playVideo();
-                },
-                onStateChange: (e) => {
-                    if (e.data === YT.PlayerState.ENDED) {
-                        nextVideo();
-                    }
+            onStateChange: (e) => {
+                if (e.data === YT.PlayerState.PLAYING || e.data === YT.PlayerState.CUED) {
+                    syncTitleFromPlayer(index);
+                }
+                if (e.data === YT.PlayerState.ENDED) {
+                    nextVideo();
                 }
             }
-        });
-    };
+        }
+    });
+};
 
-    if (!window.YT || !window.YT.Player) {
-        const tag = document.createElement("script");
-        tag.src = "https://www.youtube.com/iframe_api";
-        document.head.appendChild(tag);
-    } else {
-        window.onYouTubeIframeAPIReady();
-    }
+if (!window.YT || !window.YT.Player) {
+    const tag = document.createElement("script");
+    tag.src = "https://www.youtube.com/iframe_api";
+    document.head.appendChild(tag);
+} else {
+    window.onYouTubeIframeAPIReady();
+}    
 })();
