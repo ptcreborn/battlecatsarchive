@@ -1471,7 +1471,7 @@ var BCA_Blogger = {
 
         filtered_data.forEach(item => {
             let payload = {};
-            payload.thumb = item.media$thumbnail.url;
+            payload.thumb = this.getThumb(item);
             payload.date = item.published.$t;
             payload.title = item.title.$t;
 
@@ -1481,6 +1481,17 @@ var BCA_Blogger = {
         });
 
         return lists;
+    },
+
+    getThumb(entry) {
+        const bloggerThumb = entry["media$thumbnail"]?.url;
+        if (bloggerThumb) return bloggerThumb;
+
+        const html = entry.content?.$t || "";
+        const doc = new DOMParser().parseFromString(html, "text/html");
+
+        const img = doc.querySelector("#mod_icon") || doc.querySelector("img");
+        return img?.getAttribute("src") || img?.getAttribute("data-src") || null;
     }
 }
 
